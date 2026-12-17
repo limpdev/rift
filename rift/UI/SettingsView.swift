@@ -5,6 +5,8 @@ struct SettingsView: View {
   @ObservedObject private var loginItem = LoginItemController.shared
   var onQuit: () -> Void = { NSApp.terminate(nil) }
 
+  @State private var isHovered = false
+
   /// Quick presets for convenience
   private let presetColors: [NSColor] = [
     .controlAccentColor,
@@ -19,7 +21,14 @@ struct SettingsView: View {
     .lightGray,
   ]
 
+  private let styleColumns = [
+    GridItem(.flexible(), spacing: 6),
+    GridItem(.flexible(), spacing: 6),
+  ]
+
   var body: some View {
+    let selectedRGBA = RippleRGBA(nsColor: settings.color)
+
     VStack(alignment: .leading, spacing: 14) {
       // Header & Master Toggle
       HStack {
@@ -37,7 +46,6 @@ struct SettingsView: View {
             .font(.title3)
             .foregroundStyle(settings.enabled ? Color.accentColor : .secondary)
         }
-        .padding(2)
         .cornerRadius(5)
         .buttonStyle(.borderless)
         .help(settings.enabled ? "Disable Rift" : "Enable Rift")
@@ -49,17 +57,20 @@ struct SettingsView: View {
       Divider()
 
       VStack(alignment: .leading, spacing: 12) {
-        // Style Selector
-        HStack {
+        // Style Selector (2x2 grid + description)
+        VStack(alignment: .leading, spacing: 6) {
           Text("Style")
-          Spacer()
-          Picker("", selection: $settings.style) {
+
+          LazyVGrid(columns: styleColumns, spacing: 6) {
             ForEach(RippleStyle.allCases) { style in
-              Text(style.title).tag(style)
+              styleOptionButton(for: style)
             }
           }
-          .pickerStyle(.segmented)
-          .frame(width: 140)
+
+          Text(settings.style.subtitle)
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
 
         // Color Selection with Presets + Native ColorWell
@@ -75,6 +86,9 @@ struct SettingsView: View {
           // Quick Palette Swatches
           HStack(spacing: 6) {
             ForEach(presetColors, id: \.self) { preset in
+              let isSelected = selectedRGBA.isApproximatelyEqual(
+                to: RippleRGBA(nsColor: preset)
+              )
               Circle()
                 .fill(Color(nsColor: preset))
                 .frame(width: 18, height: 18)
@@ -85,7 +99,7 @@ struct SettingsView: View {
                 .overlay(
                   Circle()
                     .stroke(Color.white, lineWidth: 2)
-                    .opacity(settings.color == preset ? 1 : 0)
+                    .opacity(isSelected ? 1 : 0)
                 )
                 .onTapGesture {
                   settings.color = preset
@@ -94,55 +108,126 @@ struct SettingsView: View {
           }
         }
 
-        // Size Slider
-        VStack(alignment: .leading, spacing: 4) {
-          HStack {
-            Text("Size")
-            Spacer()
-            // Rendered ripple diameter is size * 4
-            // (maxRadius = size * 2, diameter = maxRadius * 2)
-            Text("\(Int(settings.size * 4)) pt")
-              .foregroundColor(.secondary)
-              .font(.caption.monospacedDigit())
-          }
-          Slider(value: $settings.size, in: 4...48, step: 1)
+        // Size / Spread Slider
+        sliderRow(
+          title: settings.style.sizeLabel,
+          valueText: "\(Int((settings.size * 4).rounded())) pt"
+        ) {
+          Slider(
+            value: $settings.size,
+            in: RippleFXSettings.Bounds.size,
+            step: 1
+          )
         }
 
         // Duration Slider
-        VStack(alignment: .leading, spacing: 4) {
-          HStack {
-            Text("Duration")
-            Spacer()
-            Text(String(format: "%.2f s", settings.duration))
-              .foregroundColor(.secondary)
-              .font(.caption.monospacedDigit())
-          }
-          Slider(value: $settings.duration, in: 0.15...1.0, step: 0.025)
+        sliderRow(
+          title: "Duration",
+          valueText: String(format: "%.2f s", settings.duration)
+        ) {
+          Slider(
+            value: $settings.duration,
+            in: RippleFXSettings.Bounds.duration,
+            step: 0.025
+          )
         }
 
         // Opacity Slider
-        VStack(alignment: .leading, spacing: 4) {
-          HStack {
-            Text("Opacity")
-            Spacer()
-            Text("\(Int(settings.opacity * 100))%")
-              .foregroundColor(.secondary)
-              .font(.caption.monospacedDigit())
-          }
-          Slider(value: $settings.opacity, in: 0.05...1.0, step: 0.05)
+        sliderRow(
+          title: "Opacity",
+          valueText: formatPercent(Double(settings.opacity))
+        ) {
+          Slider(
+            value: $settings.opacity,
+            in: RippleFXSettings.Bounds.opacity,
+            step: 0.05
+          )
         }
 
-        // Ring Thickness (for ring style)
-        if settings.style == .ring {
-          VStack(alignment: .leading, spacing: 4) {
-            HStack {
-              Text("Thickness")
-              Spacer()
-              Text("\(Int(settings.thickness)) pt")
-                .foregroundColor(.secondary)
-                .font(.caption.monospacedDigit())
+        // Ring Thickness (for Ring and Ripple Ring)
+        if settings.style.supportsThickness {
+          sliderRow(
+            title: "Thickness",
+            valueText: formatPoints(settings.thickness)
+          ) {
+            Slider(
+              value: $settings.thickness,
+              in: RippleFXSettings.Bounds.thickness,
+              step: 0.5
+            )
+          }
+        }
+
+        // Effect Details (for Ripple Ring and Sparkle Burst)
+        if settings.style.hasEffectDetails {
+          Divider()
+
+          VStack(alignment: .leading, spacing: 10) {
+            Text("Effect Details")
+              .font(.caption.weight(.semibold))
+              .foregroundColor(.secondary)
+
+            if settings.style == .rippleRing {
+              sliderRow(
+                title: "Echo Delay",
+                valueText: formatPercent(settings.echoDelay)
+              ) {
+                Slider(
+                  value: $settings.echoDelay,
+                  in: RippleFXSettings.Bounds.echoDelay,
+                  step: 0.01
+                )
+              }
+
+              sliderRow(
+                title: "Ring Glow",
+                valueText: formatPercent(settings.ringGlow)
+              ) {
+                Slider(
+                  value: $settings.ringGlow,
+                  in: RippleFXSettings.Bounds.ringGlow,
+                  step: 0.05
+                )
+              }
+            } else if settings.style == .sparkleBurst {
+              sliderRow(
+                title: "Particles",
+                valueText: "\(settings.sparkCount)"
+              ) {
+                Slider(
+                  value: sparkCountBinding,
+                  in: Double(
+                    RippleFXSettings.Bounds.sparkCount.lowerBound
+                  )...Double(
+                    RippleFXSettings.Bounds.sparkCount.upperBound
+                  ),
+                  step: 1
+                )
+              }
+
+              sliderRow(
+                title: "Particle Size",
+                valueText: formatPoints(settings.sparkSize)
+              ) {
+                Slider(
+                  value: $settings.sparkSize,
+                  in: RippleFXSettings.Bounds.sparkSize,
+                  step: 0.5
+                )
+              }
             }
-            Slider(value: $settings.thickness, in: 1...10, step: 1)
+
+            // Shared Contact Flash (for both Ripple Ring and Sparkle Burst)
+            sliderRow(
+              title: "Contact Flash",
+              valueText: formatPercent(settings.contactFlash)
+            ) {
+              Slider(
+                value: $settings.contactFlash,
+                in: RippleFXSettings.Bounds.contactFlash,
+                step: 0.05
+              )
+            }
           }
         }
 
@@ -168,15 +253,128 @@ struct SettingsView: View {
         Button("Quit Rift", role: .destructive, action: onQuit)
           .buttonStyle(.borderedProminent)
           .controlSize(.small)
+          .scaleEffect(isHovered ? 1.08 : 1)
+          .animation(.easeOut(duration: 0.145), value: isHovered)
+          .onHover { hovering in
+            isHovered = hovering
+          }
       }
     }
     .padding(16)
-    .frame(width: 290)
+    .frame(width: 304)
     .onAppear {
       // Re-sync with System Settings in case the user changed
       // the registration state outside Rift.
       loginItem.refreshStatus()
     }
+  }
+
+  private func styleOptionButton(for style: RippleStyle) -> some View {
+    StyleOptionButton(
+      style: style,
+      isSelected: settings.style == style
+    ) {
+      settings.style = style  // trailing closure, passed as `action`
+    }
+  }
+
+  private struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .scaleEffect(configuration.isPressed ? 0.97 : 1)
+        .opacity(configuration.isPressed ? 0.85 : 1)
+        .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+  }
+
+  private struct StyleOptionButton: View {
+    let style: RippleStyle
+    let isSelected: Bool
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+      Button(action: action) {
+        HStack(spacing: 5) {
+          Image(systemName: style.systemImage)
+            .font(.caption)
+            .frame(width: 14)
+          Text(style.title)
+            .font(.caption.weight(isSelected ? .semibold : .regular))
+            .lineLimit(1)
+          Spacer(minLength: 0)
+        }
+        // Before padding/background: only the content scales
+        .scaleEffect(isHovered ? 1.07 : 1, anchor: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(fillColor)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(
+              isSelected
+                ? Color.accentColor
+                : Color.primary.opacity(isHovered ? 0.2 : 0.1),
+              lineWidth: isSelected ? 1.25 : 0.75
+            )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+      }
+      .buttonStyle(PressScaleStyle())
+      .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+      .onHover { isHovered = $0 }
+      .animation(.easeOut(duration: 0.12), value: isHovered)
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var fillColor: Color {
+      if isSelected {
+        return Color.accentColor.opacity(isHovered ? 0.24 : 0.18)
+      }
+      return Color.primary.opacity(isHovered ? 0.09 : 0.05)
+    }
+  }
+
+  private func sliderRow<SliderContent: View>(
+    title: String,
+    valueText: String,
+    @ViewBuilder slider: () -> SliderContent
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack {
+        Text(title)
+        Spacer()
+        Text(valueText)
+          .foregroundColor(.secondary)
+          .font(.caption.monospacedDigit())
+      }
+      slider()
+    }
+  }
+
+  private var sparkCountBinding: Binding<Double> {
+    Binding(
+      get: { Double(settings.sparkCount) },
+      set: { settings.sparkCount = Int($0.rounded()) }
+    )
+  }
+
+  private func formatPercent(_ value: Double) -> String {
+    "\(Int((value * 100).rounded()))%"
+  }
+
+  private func formatPoints(_ value: CGFloat) -> String {
+    let rounded = (Double(value) * 10).rounded() / 10
+    if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+      return "\(Int(rounded)) pt"
+    }
+    return String(format: "%.1f pt", rounded)
   }
 
   /// Toggle binding that drives `SMAppService` registration.

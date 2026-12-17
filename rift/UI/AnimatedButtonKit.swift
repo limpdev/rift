@@ -121,6 +121,7 @@ public struct AnimatedButton<Label: View>: View {
         label(
           AnyView(
             image
+              .padding(5)
               .rotationEffect(.degrees(360 * rotationCount))
               .offset(x: offsetX, y: offsetY)
               .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
@@ -130,6 +131,7 @@ public struct AnimatedButton<Label: View>: View {
         label(
           AnyView(
             Image(systemName: icon ?? "questionmark.circle")
+              .padding(5)
               .rotationEffect(.degrees(360 * rotationCount))
               .offset(x: offsetX, y: offsetY)
               .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
@@ -137,8 +139,8 @@ public struct AnimatedButton<Label: View>: View {
         )
       }
     }
-    .background(isHovering ? Color.white.opacity(0.1) : Color.white.opacity(0))
-    .scaleEffect(isHovering ? 1.2 : 1)
+    .background(isHovering ? Color.white.opacity(0.05) : Color.white.opacity(0))
+    .scaleEffect(isHovering ? 1.12 : 1)
     .animation(.spring(duration: 0.145), value: isHovering)
     .onHover { isHovering = $0 }
     .linkPointer()

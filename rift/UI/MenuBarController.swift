@@ -27,7 +27,7 @@ final class MenuBarController: NSObject {
 
     // .semitransient keeps the popover open when opening the color panel
     popover.behavior = .semitransient
-    popover.contentViewController = NSHostingController(
+    let hostingController = NSHostingController(
       rootView: SettingsView(
         settings: settings,
         onQuit: {
@@ -35,6 +35,8 @@ final class MenuBarController: NSObject {
         }
       )
     )
+    hostingController.sizingOptions = .preferredContentSize
+    popover.contentViewController = hostingController
   }
 
   func stop() {

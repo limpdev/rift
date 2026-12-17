@@ -6,6 +6,7 @@ final class RippleWindowsManager {
   private var clickMonitor: ClickMonitor?
   private var screenObserver: NSObjectProtocol?
   private var monitorSubscription: AnyCancellable?
+  private var rippleSeed: UInt32 = 0
   private let settings = RippleFXSettings.shared
 
   func start() {
@@ -51,7 +52,7 @@ final class RippleWindowsManager {
   }
 
   private func clearWindows() {
-    windows.values.forEach { $0.orderOut(nil) }
+    windows.values.forEach { $0.clearRipples() }
     windows.removeAll()
   }
 
@@ -64,7 +65,7 @@ final class RippleWindowsManager {
           window.moveToScreen(screen)
         }
       } else {
-        window.orderOut(nil)
+        window.clearRipples()
         windows.removeValue(forKey: id)
       }
     }
@@ -72,23 +73,51 @@ final class RippleWindowsManager {
 
   private func handleClick(at location: NSPoint) {
     guard settings.enabled else { return }
-    if let window = windows.values.first(where: {
-      NSMouseInRect(location, $0.frame, false)
-    }) {
-      window.spawnRipple(at: location, settings: settings)
+
+    let appearance = settings.makeAppearanceSnapshot()
+    rippleSeed &+= 1
+    let seed = rippleSeed
+
+    if let window = findWindow(containing: location) {
+      window.spawnRipple(at: location, appearance: appearance, seed: seed)
       return
     }
 
     guard
-      let screen = NSScreen.screens.first(where: {
-        NSMouseInRect(location, $0.frame, false)
-      }),
+      let screen = findScreen(containing: location),
       let id = screen.riftDisplayID
     else { return }
+
     let window = RippleOverlayWindow(screen: screen)
     windows[id] = window
-    window.orderFrontRegardless()
-    window.spawnRipple(at: location, settings: settings)
+    window.spawnRipple(at: location, appearance: appearance, seed: seed)
+  }
+
+  /// Matches standard half-open rect first, falling back to closed-edge match
+  /// so clicks on the exact top (`maxY`) or right (`maxX`) screen pixel still
+  /// spawn a ripple.
+  private func findWindow(containing point: NSPoint) -> RippleOverlayWindow? {
+    if let match = windows.values.first(where: {
+      NSMouseInRect(point, $0.frame, false)
+    }) {
+      return match
+    }
+    return windows.values.first { Self.closedContains($0.frame, point: point) }
+  }
+
+  private func findScreen(containing point: NSPoint) -> NSScreen? {
+    let screens = NSScreen.screens
+    if let match = screens.first(where: {
+      NSMouseInRect(point, $0.frame, false)
+    }) {
+      return match
+    }
+    return screens.first { Self.closedContains($0.frame, point: point) }
+  }
+
+  private static func closedContains(_ rect: NSRect, point: NSPoint) -> Bool {
+    point.x >= rect.minX && point.x <= rect.maxX
+      && point.y >= rect.minY && point.y <= rect.maxY
   }
 }
 

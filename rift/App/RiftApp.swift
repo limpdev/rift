@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_: Notification) {
+    settings.flushPendingSaves()
     windowsManager.stop()
     menuBarController.stop()
   }
