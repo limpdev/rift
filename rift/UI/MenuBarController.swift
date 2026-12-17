@@ -6,6 +6,8 @@ final class MenuBarController: NSObject {
 
   private var statusItem: NSStatusItem?
   private let popover = NSPopover()
+  private let popoverWidth = SettingsView.popoverWidth
+  private var currentPopoverHeight: CGFloat = 0
 
   func start(settings: RippleFXSettings, windowsManager _: RippleWindowsManager)
   {
@@ -27,16 +29,64 @@ final class MenuBarController: NSObject {
 
     // .semitransient keeps the popover open when opening the color panel
     popover.behavior = .semitransient
-    let hostingController = NSHostingController(
-      rootView: SettingsView(
-        settings: settings,
-        onQuit: {
-          NSApp.terminate(nil)
-        }
-      )
+    popover.animates = true
+
+    let settingsView = SettingsView(
+      settings: settings,
+      onQuit: {
+        NSApp.terminate(nil)
+      }
     )
-    hostingController.sizingOptions = .preferredContentSize
+
+    // Pre-measure initial height so the first open never jumps
+    let sizingHost = NSHostingController(rootView: settingsView)
+    let initialHeight = ceil(
+      sizingHost.sizeThatFits(
+        in: CGSize(width: popoverWidth, height: .greatestFiniteMagnitude)
+      ).height
+    )
+    currentPopoverHeight = initialHeight
+    popover.contentSize = NSSize(width: popoverWidth, height: initialHeight)
+
+    let hostingController = NSHostingController(
+      rootView: PopoverHostView(
+        width: popoverWidth,
+        onHeightChange: { [weak self] newHeight in
+          self?.updatePopoverHeight(newHeight)
+        }
+      ) {
+        settingsView
+      }
+    )
+    hostingController.sizingOptions = []
     popover.contentViewController = hostingController
+  }
+
+  private func updatePopoverHeight(_ rawHeight: CGFloat) {
+    let targetHeight = ceil(rawHeight)
+    guard targetHeight > 0, abs(targetHeight - currentPopoverHeight) > 0.5
+    else { return }
+    currentPopoverHeight = targetHeight
+
+    let targetSize = NSSize(width: popoverWidth, height: targetHeight)
+    guard popover.isShown else {
+      popover.contentSize = targetSize
+      return
+    }
+
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    if reduceMotion {
+      popover.animates = false
+      popover.contentSize = targetSize
+      popover.animates = true
+    } else {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = SettingsMotion.duration
+        context.timingFunction = SettingsMotion.timingFunction
+        context.allowsImplicitAnimation = true
+        popover.contentSize = targetSize
+      }
+    }
   }
 
   func stop() {
@@ -59,5 +109,46 @@ final class MenuBarController: NSObject {
 
   deinit {
     stop()
+  }
+}
+
+private struct PopoverHeightPreferenceKey: PreferenceKey {
+  static var defaultValue: CGFloat = 0
+
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    let next = nextValue()
+    if next > 0 {
+      value = next
+    }
+  }
+}
+
+/// Pins SwiftUI popover content strictly to the top edge so `NSPopover` height
+/// animations never vertically center or shift the header while resizing.
+private struct PopoverHostView<Content: View>: View {
+  let width: CGFloat
+  let onHeightChange: (CGFloat) -> Void
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    Color.clear
+      .frame(width: width)
+      .overlay(alignment: .top) {
+        content()
+          .fixedSize(horizontal: false, vertical: true)
+          .background(
+            GeometryReader { proxy in
+              Color.clear.preference(
+                key: PopoverHeightPreferenceKey.self,
+                value: proxy.size.height
+              )
+            }
+          )
+      }
+      .onPreferenceChange(PopoverHeightPreferenceKey.self) { height in
+        if height > 0 {
+          onHeightChange(height)
+        }
+      }
   }
 }

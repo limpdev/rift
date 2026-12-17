@@ -1,11 +1,15 @@
 import SwiftUI
 
 struct SettingsView: View {
+  static let popoverWidth: CGFloat = 304
+
   @ObservedObject var settings: RippleFXSettings
   @ObservedObject private var loginItem = LoginItemController.shared
   var onQuit: () -> Void = { NSApp.terminate(nil) }
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isHovered = false
+  @State private var lastDetailStyle: RippleStyle = .rippleRing
 
   /// Quick presets for convenience
   private let presetColors: [NSColor] = [
@@ -67,10 +71,20 @@ struct SettingsView: View {
             }
           }
 
-          Text(settings.style.subtitle)
-            .font(.caption)
-            .foregroundColor(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+          ZStack(alignment: .topLeading) {
+            // Reserve a consistent 2-line slot so switching styles never jitters vertically
+            Text(" \n ")
+              .font(.caption)
+              .hidden()
+              .accessibilityHidden(true)
+
+            Text(settings.style.subtitle)
+              .font(.caption)
+              .foregroundColor(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+              .id(settings.style)
+              .transition(.opacity)
+          }
         }
 
         // Color Selection with Presets + Native ColorWell
@@ -144,91 +158,22 @@ struct SettingsView: View {
           )
         }
 
-        // Ring Thickness (for Ring and Ripple Ring)
-        if settings.style.supportsThickness {
-          sliderRow(
-            title: "Thickness",
-            valueText: formatPoints(settings.thickness)
-          ) {
-            Slider(
-              value: $settings.thickness,
-              in: RippleFXSettings.Bounds.thickness,
-              step: 0.5
-            )
-          }
+        // Ring Thickness (always shown; smoothly dimmed when inapplicable)
+        sliderRow(
+          title: "Thickness",
+          valueText: formatPoints(settings.thickness)
+        ) {
+          Slider(
+            value: $settings.thickness,
+            in: RippleFXSettings.Bounds.thickness,
+            step: 0.5
+          )
         }
+        .styleOptionAvailable(settings.style.supportsThickness)
 
-        // Effect Details (for Ripple Ring and Sparkle Burst)
-        if settings.style.hasEffectDetails {
-          Divider()
-
-          VStack(alignment: .leading, spacing: 10) {
-            Text("Effect Details")
-              .font(.caption.weight(.semibold))
-              .foregroundColor(.secondary)
-
-            if settings.style == .rippleRing {
-              sliderRow(
-                title: "Echo Delay",
-                valueText: formatPercent(settings.echoDelay)
-              ) {
-                Slider(
-                  value: $settings.echoDelay,
-                  in: RippleFXSettings.Bounds.echoDelay,
-                  step: 0.01
-                )
-              }
-
-              sliderRow(
-                title: "Ring Glow",
-                valueText: formatPercent(settings.ringGlow)
-              ) {
-                Slider(
-                  value: $settings.ringGlow,
-                  in: RippleFXSettings.Bounds.ringGlow,
-                  step: 0.05
-                )
-              }
-            } else if settings.style == .sparkleBurst {
-              sliderRow(
-                title: "Particles",
-                valueText: "\(settings.sparkCount)"
-              ) {
-                Slider(
-                  value: sparkCountBinding,
-                  in: Double(
-                    RippleFXSettings.Bounds.sparkCount.lowerBound
-                  )...Double(
-                    RippleFXSettings.Bounds.sparkCount.upperBound
-                  ),
-                  step: 1
-                )
-              }
-
-              sliderRow(
-                title: "Particle Size",
-                valueText: formatPoints(settings.sparkSize)
-              ) {
-                Slider(
-                  value: $settings.sparkSize,
-                  in: RippleFXSettings.Bounds.sparkSize,
-                  step: 0.5
-                )
-              }
-            }
-
-            // Shared Contact Flash (for both Ripple Ring and Sparkle Burst)
-            sliderRow(
-              title: "Contact Flash",
-              valueText: formatPercent(settings.contactFlash)
-            ) {
-              Slider(
-                value: $settings.contactFlash,
-                in: RippleFXSettings.Bounds.contactFlash,
-                step: 0.05
-              )
-            }
-          }
+        // Effect Details drawer (for Ripple Ring and Sparkle Burst)
+        AnimatedDrawerSection(isVisible: settings.style.hasEffectDetails) {
+          effectDetailsSection
         }
 
         // Right-Click Toggle
@@ -243,7 +188,9 @@ struct SettingsView: View {
       // Footer
       HStack {
         Button("Reset Defaults") {
-          settings.resetToDefaults()
+          withAnimation(SettingsMotion.animation(reduceMotion: reduceMotion)) {
+            settings.resetToDefaults()
+          }
         }
         .buttonStyle(.borderless)
         .font(.caption)
@@ -261,11 +208,124 @@ struct SettingsView: View {
       }
     }
     .padding(16)
-    .frame(width: 304)
+    .frame(width: Self.popoverWidth)
+    .animation(
+      SettingsMotion.animation(reduceMotion: reduceMotion),
+      value: settings.style
+    )
     .onAppear {
+      if settings.style.hasEffectDetails {
+        lastDetailStyle = settings.style
+      }
       // Re-sync with System Settings in case the user changed
       // the registration state outside Rift.
       loginItem.refreshStatus()
+    }
+    .onChange(of: settings.style) { newStyle in
+      if newStyle.hasEffectDetails {
+        lastDetailStyle = newStyle
+      }
+    }
+  }
+
+  /// Keeps the outgoing Effect Details sliders intact while the drawer collapses.
+  private var activeDetailStyle: RippleStyle {
+    settings.style.hasEffectDetails ? settings.style : lastDetailStyle
+  }
+
+  private var effectDetailsSection: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Divider()
+
+      VStack(alignment: .leading, spacing: 10) {
+        Text("Effect Details")
+          .font(.caption.weight(.semibold))
+          .foregroundColor(.secondary)
+
+        // ZStack keeps Ripple Ring and Sparkle Burst locked to the exact same
+        // vertical footprint so Contact Flash and the popover never bounce.
+        ZStack(alignment: .topLeading) {
+          if activeDetailStyle == .rippleRing {
+            rippleRingDetailSliders
+              .transition(
+                SettingsMotion.inPlaceSwapTransition(reduceMotion: reduceMotion)
+              )
+          } else if activeDetailStyle == .sparkleBurst {
+            sparkleBurstDetailSliders
+              .transition(
+                SettingsMotion.inPlaceSwapTransition(reduceMotion: reduceMotion)
+              )
+          }
+        }
+
+        // Shared Contact Flash (for both Ripple Ring and Sparkle Burst)
+        sliderRow(
+          title: "Contact Flash",
+          valueText: formatPercent(settings.contactFlash)
+        ) {
+          Slider(
+            value: $settings.contactFlash,
+            in: RippleFXSettings.Bounds.contactFlash,
+            step: 0.05
+          )
+        }
+      }
+    }
+  }
+
+  private var rippleRingDetailSliders: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      sliderRow(
+        title: "Echo Delay",
+        valueText: formatPercent(settings.echoDelay)
+      ) {
+        Slider(
+          value: $settings.echoDelay,
+          in: RippleFXSettings.Bounds.echoDelay,
+          step: 0.01
+        )
+      }
+
+      sliderRow(
+        title: "Ring Glow",
+        valueText: formatPercent(settings.ringGlow)
+      ) {
+        Slider(
+          value: $settings.ringGlow,
+          in: RippleFXSettings.Bounds.ringGlow,
+          step: 0.05
+        )
+      }
+    }
+  }
+
+  private var sparkleBurstDetailSliders: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      sliderRow(
+        title: "Particles",
+        valueText: "\(settings.sparkCount)"
+      ) {
+        Slider(
+          value: sparkCountBinding,
+          in: Double(
+            RippleFXSettings.Bounds.sparkCount.lowerBound
+          )...Double(
+            RippleFXSettings.Bounds.sparkCount.upperBound
+          ),
+          step: 1
+        )
+      }
+
+      sliderRow(
+        title: "Particle Size",
+        valueText: formatPoints(settings.sparkSize)
+      ) {
+        Slider(
+          value: $settings.sparkSize,
+          in: RippleFXSettings.Bounds.sparkSize,
+          step: 0.5
+        )
+      }
     }
   }
 
@@ -274,7 +334,9 @@ struct SettingsView: View {
       style: style,
       isSelected: settings.style == style
     ) {
-      settings.style = style  // trailing closure, passed as `action`
+      withAnimation(SettingsMotion.animation(reduceMotion: reduceMotion)) {
+        settings.style = style
+      }
     }
   }
 
@@ -328,8 +390,10 @@ struct SettingsView: View {
       }
       .buttonStyle(PressScaleStyle())
       .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-      .onHover { isHovered = $0 }
+      .opacity(isEnabled ? 1 : 0.4)
+      .onHover { isHovered = $0 && isEnabled }
       .animation(.easeOut(duration: 0.12), value: isHovered)
+      .animation(.easeOut(duration: 0.16), value: isSelected)
       .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -349,6 +413,8 @@ struct SettingsView: View {
     VStack(alignment: .leading, spacing: 4) {
       HStack {
         Text(title)
+          .id(title)
+          .transition(.opacity)
         Spacer()
         Text(valueText)
           .foregroundColor(.secondary)
